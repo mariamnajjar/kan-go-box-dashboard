@@ -1,0 +1,48 @@
+@import url("https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700&display=swap");
+
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #0017b2;
+  --color-secondary: #2a8fe7;
+  --color-accent: #fdd21e;
+
+  --color-surface: #e5eaf2;
+  --color-background: #f4f7f9;
+
+  --color-text-primary: #172033;
+  --color-text-secondary: #64748b;
+
+  --font-arabic: "Cairo", sans-serif;
+  --font-english: "Poppins", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  direction: rtl;
+  font-family: "Cairo", sans-serif;
+  background-color: #f4f7f9;
+  color: #172033;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.font-numbers {
+  font-family: "Poppins", sans-serif;
+  direction: ltr;
+}
