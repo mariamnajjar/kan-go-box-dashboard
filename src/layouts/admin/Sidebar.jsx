@@ -1,4 +1,5 @@
 import { NavLink } from "react-router-dom";
+
 import {
   LayoutDashboard,
   Package,
@@ -7,6 +8,7 @@ import {
   Truck,
   Settings,
   X,
+  BadgeDollarSign,
 } from "lucide-react";
 
 const menuItems = [
@@ -19,6 +21,11 @@ const menuItems = [
     title: "إدارة الخدمات",
     path: "/admin/services",
     icon: Package,
+  },
+  {
+    title: "إدارة الأسعار",
+    path: "/admin/pricing",
+    icon: BadgeDollarSign,
   },
   {
     title: "إدارة الطلبات",
@@ -34,6 +41,11 @@ const menuItems = [
     title: "المستخدمون",
     path: "/admin/users",
     icon: Users,
+  },
+  {
+    title: "الإعدادات",
+    path: "/admin/settings",
+    icon: Settings,
   },
 ];
 
@@ -68,6 +80,7 @@ export default function Sidebar({ isOpen, onClose }) {
               <h1 className="font-bold text-primary text-lg font-english">
                 Kan Go Box
               </h1>
+
               <p className="text-xs text-text-secondary">لوحة الإدارة</p>
             </div>
           </div>
@@ -92,33 +105,25 @@ export default function Sidebar({ isOpen, onClose }) {
                 to={item.path}
                 end={item.path === "/admin"}
                 onClick={onClose}
-                className={({ isActive }) => `
-                  flex items-center gap-3 px-4 py-3 rounded-xl
-                  transition-all duration-200
-                  ${
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 ${
                     isActive
                       ? "bg-primary text-white shadow-md shadow-blue-200"
                       : "text-text-secondary hover:bg-blue-50 hover:text-primary"
-                  }
-                `}
+                  }`
+                }
               >
                 <Icon size={20} />
+
                 <span className="font-semibold text-sm">{item.title}</span>
               </NavLink>
             );
           })}
         </nav>
 
-        {/* الإعدادات */}
+        {/* أسفل القائمة */}
         <div className="p-4 border-t border-gray-100">
-          <button className="flex items-center gap-3 px-4 py-3 w-full rounded-xl text-text-secondary hover:bg-gray-50">
-            <Settings size={20} />
-            <span className="font-semibold text-sm">الإعدادات</span>
-          </button>
-
-          <p className="text-center text-xs text-gray-400 mt-4">
-            Kan Go Box © 2026
-          </p>
+          <p className="text-center text-xs text-gray-400">Kan Go Box © 2026</p>
         </div>
       </aside>
     </>

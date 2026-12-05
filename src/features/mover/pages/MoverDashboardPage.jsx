@@ -5,21 +5,23 @@ import {
   XCircle,
   Package,
   Truck,
-  Users,
 } from "lucide-react";
 
 import { useQuery } from "@tanstack/react-query";
 import { getMoverDashboard } from "../services/moverDashboardService";
 
+// بطاقة الإحصائيات
 function StatCard({ title, value, icon: Icon, color, description }) {
   return (
     <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="text-sm text-gray-500">{title}</p>
+
           <h3 className="mt-3 text-3xl font-bold text-[#172033]">
             {value ?? 0}
           </h3>
+
           <p className="mt-2 text-xs text-gray-400">{description}</p>
         </div>
 
@@ -32,11 +34,12 @@ function StatCard({ title, value, icon: Icon, color, description }) {
 }
 
 export default function MoverDashboardPage() {
-  const { data, isLoading, isError, error } = useQuery({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ["mover-dashboard"],
     queryFn: getMoverDashboard,
   });
 
+  // حالة التحميل
   if (isLoading) {
     return (
       <div className="py-20 text-center text-gray-500">
@@ -45,11 +48,22 @@ export default function MoverDashboardPage() {
     );
   }
 
+  // حالة الخطأ
   if (isError) {
     return (
       <div className="rounded-xl bg-red-50 p-5 text-red-600">
-        حدث خطأ أثناء تحميل البيانات:
-        {error?.response?.data?.message || error.message}
+        <p className="font-bold">حدث خطأ أثناء تحميل البيانات</p>
+
+        <p className="mt-2 text-sm">
+          {error?.response?.data?.message || error.message}
+        </p>
+
+        <button
+          onClick={() => refetch()}
+          className="mt-4 rounded-lg bg-red-600 px-5 py-2 text-white"
+        >
+          إعادة المحاولة
+        </button>
       </div>
     );
   }
@@ -61,12 +75,22 @@ export default function MoverDashboardPage() {
   return (
     <div className="space-y-7" dir="rtl">
       {/* العنوان */}
-      <div>
-        <h1 className="text-2xl font-bold text-[#172033]">الرئيسية</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-[#172033]">الرئيسية</h1>
 
-        <p className="mt-2 text-sm text-gray-500">
-          مرحباً بك في لوحة موظف النقل. إليك ملخص نشاطك.
-        </p>
+          <p className="mt-2 text-sm text-gray-500">
+            مرحباً بك في لوحة موظف النقل. إليك ملخص نشاطك.
+          </p>
+        </div>
+
+        <button
+          onClick={() => refetch()}
+          disabled={isFetching}
+          className="rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-bold text-primary hover:bg-gray-50 disabled:opacity-50"
+        >
+          {isFetching ? "جارٍ التحديث..." : "تحديث البيانات"}
+        </button>
       </div>
 
       {/* إحصائيات الطلبات */}

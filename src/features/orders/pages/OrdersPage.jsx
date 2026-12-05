@@ -1,378 +1,478 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { Search, Eye, Truck, RefreshCw, ClipboardList, X } from "lucide-react";
+
 import {
-  Search,
-  Eye,
-  Package,
-  Clock,
-  CheckCircle,
-  Truck,
-  XCircle,
-  ClipboardList,
-} from "lucide-react";
+  getAdminOrders,
+  getAdminOrderDetails,
+  assignMoverToOrder,
+  updateAdminOrderStage,
+} from "../services/orderService";
 
-import useOrdersStore from "../stores/useOrdersStore";
-import OrderDetailsModal from "../components/OrderDetailsModal";
+import { getAdminMovers } from "../../movers/services/moverService";
 
-const statusStyles = {
-  pending: "bg-yellow-50 text-yellow-700 border-yellow-200",
-  accepted: "bg-blue-50 text-blue-700 border-blue-200",
-  in_progress: "bg-purple-50 text-purple-700 border-purple-200",
-  completed: "bg-green-50 text-green-700 border-green-200",
-  rejected: "bg-red-50 text-red-700 border-red-200",
+const decisionLabels = {
+  PENDING: "بانتظار القرار",
+  ACCEPTED: "مقبول",
+  REJECTED: "مرفوض",
 };
 
-const statusLabels = {
-  pending: "قيد الانتظار",
-  accepted: "مقبول",
-  in_progress: "قيد التنفيذ",
-  completed: "مكتمل",
-  rejected: "مرفوض",
+const stageLabels = {
+  NOT_STARTED: "لم يبدأ",
+  PACKING: "قيد التغليف",
+  ON_THE_WAY: "في الطريق",
+  DELIVERED: "تم التسليم",
 };
 
-const filters = [
-  { label: "الكل", value: "all" },
-  { label: "قيد الانتظار", value: "pending" },
-  { label: "مقبول", value: "accepted" },
-  { label: "قيد التنفيذ", value: "in_progress" },
-  { label: "مكتمل", value: "completed" },
-  { label: "مرفوض", value: "rejected" },
-];
-
-function StatCard({ title, value, icon: Icon, color }) {
-  return (
-    <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-sm text-slate-500 mb-2">{title}</p>
-
-          <p className="text-2xl font-bold text-slate-800 font-numbers">
-            {value}
-          </p>
-        </div>
-
-        <div
-          className={`w-12 h-12 rounded-xl flex items-center justify-center ${color}`}
-        >
-          <Icon size={23} />
-        </div>
-      </div>
-    </div>
-  );
-}
+const stages = ["NOT_STARTED", "PACKING", "ON_THE_WAY", "DELIVERED"];
 
 export default function OrdersPage() {
-  // جلب الطلبات والإجراءات من Zustand Store
-  const orders = useOrdersStore((state) => state.orders);
+  const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
-  const [activeFilter, setActiveFilter] = useState("all");
-  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [decision, setDecision] = useState("");
+  const [stage, setStage] = useState("");
 
-  // تصفية الطلبات حسب البحث والحالة
-  const filteredOrders = useMemo(() => {
-    return orders.filter((order) => {
-      const searchValue = search.trim().toLowerCase();
+  const [selectedOrderId, setSelectedOrderId] = useState(null);
+  const [showAssign, setShowAssign] = useState(false);
+  const [showStageForm, setShowStageForm] = useState(false);
 
-      const matchesSearch =
-        order.id?.toLowerCase().includes(searchValue) ||
-        order.customer?.toLowerCase().includes(searchValue) ||
-        order.phone?.includes(searchValue);
+  const [moverId, setMoverId] = useState("");
+  const [newStage, setNewStage] = useState("PACKING");
+  const [reason, setReason] = useState("");
 
-      const matchesFilter =
-        activeFilter === "all" || order.status === activeFilter;
+  const [message, setMessage] = useState("");
 
-      return matchesSearch && matchesFilter;
+  // جلب الطلبات
+  const {
+    data: ordersData,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ["admin-orders", search, decision, stage],
+    queryFn: () =>
+      getAdminOrders({
+        page: 1,
+        limit: 20,
+        ...(search.trim() ? { orderNumber: search.trim() } : {}),
+        ...(decision ? { moverDecision: decision } : {}),
+        ...(stage ? { executionStage: stage } : {}),
+      }),
+  });
+
+  // جلب موظفي النقل
+  const { data: moversData = [] } = useQuery({
+    queryKey: ["admin-movers"],
+    queryFn: getAdminMovers,
+  });
+
+  // جلب تفاصيل الطلب
+  const { data: orderDetails, isLoading: detailsLoading } = useQuery({
+    queryKey: ["admin-order-details", selectedOrderId],
+    queryFn: () => getAdminOrderDetails(selectedOrderId),
+    enabled: Boolean(selectedOrderId),
+  });
+
+  const orders = Array.isArray(ordersData)
+    ? ordersData
+    : ordersData?.items || [];
+
+  const movers = Array.isArray(moversData)
+    ? moversData
+    : moversData?.items || [];
+
+  const activeMovers = movers.filter((mover) => mover.isActive);
+
+  // تعيين موظف نقل
+  const assignMutation = useMutation({
+    mutationFn: assignMoverToOrder,
+
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["admin-orders"],
+      });
+
+      await queryClient.invalidateQueries({
+        queryKey: ["admin-order-details"],
+      });
+
+      setShowAssign(false);
+      setMoverId("");
+      setMessage("تم تعيين موظف النقل بنجاح.");
+    },
+
+    onError: (error) => {
+      setMessage(error.response?.data?.message || "تعذر تعيين موظف النقل.");
+    },
+  });
+
+  // تصحيح مرحلة التنفيذ
+  const stageMutation = useMutation({
+    mutationFn: updateAdminOrderStage,
+
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["admin-orders"],
+      });
+
+      await queryClient.invalidateQueries({
+        queryKey: ["admin-order-details"],
+      });
+
+      setShowStageForm(false);
+      setReason("");
+      setMessage("تم تحديث مرحلة التنفيذ بنجاح.");
+    },
+
+    onError: (error) => {
+      setMessage(error.response?.data?.message || "تعذر تحديث مرحلة التنفيذ.");
+    },
+  });
+
+  const handleAssign = () => {
+    if (!moverId || !selectedOrderId) return;
+
+    assignMutation.mutate({
+      id: selectedOrderId,
+      moverId,
     });
-  }, [orders, search, activeFilter]);
+  };
 
-  // حساب الإحصائيات
-  const pendingCount = orders.filter(
-    (order) => order.status === "pending",
-  ).length;
+  const handleUpdateStage = () => {
+    if (!selectedOrderId || !reason.trim()) {
+      setMessage("يرجى كتابة سبب التعديل.");
+      return;
+    }
 
-  const acceptedCount = orders.filter(
-    (order) => order.status === "accepted",
-  ).length;
-
-  const inProgressCount = orders.filter(
-    (order) => order.status === "in_progress",
-  ).length;
-
-  const completedCount = orders.filter(
-    (order) => order.status === "completed",
-  ).length;
-
-  const rejectedCount = orders.filter(
-    (order) => order.status === "rejected",
-  ).length;
-
-  // حساب عدد الصناديق في الطلب
-  const getBoxesCount = (boxes = []) => {
-    return boxes.reduce((total, box) => total + Number(box.quantity || 0), 0);
+    stageMutation.mutate({
+      id: selectedOrderId,
+      stage: newStage,
+      reason: reason.trim(),
+    });
   };
 
   return (
-    <div className="space-y-7" dir="rtl">
-      {/* عنوان الصفحة */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div className="space-y-6" dir="rtl">
+      {/* العنوان */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-800">إدارة الطلبات</h1>
+          <div className="flex items-center gap-2">
+            <ClipboardList size={27} className="text-primary" />
 
-          <p className="text-sm text-slate-500 mt-2">
-            متابعة طلبات العملاء وحالات تنفيذها.
+            <h1 className="text-2xl font-bold text-gray-800">إدارة الطلبات</h1>
+          </div>
+
+          <p className="text-sm text-gray-500 mt-2">
+            متابعة الطلبات وتعيين موظفي النقل والتحكم بمراحل التنفيذ.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-sm text-slate-500">
-          <ClipboardList size={18} />
-          <span>
-            إجمالي الطلبات:
-            <span className="font-bold text-slate-800 mr-1 font-numbers">
-              {orders.length}
-            </span>
-          </span>
-        </div>
+        <button
+          onClick={() => refetch()}
+          className="flex items-center justify-center gap-2 px-4 py-3 border rounded-xl hover:bg-gray-50"
+        >
+          <RefreshCw size={18} />
+          تحديث الطلبات
+        </button>
       </div>
 
-      {/* الإحصائيات */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <StatCard
-          title="قيد الانتظار"
-          value={pendingCount}
-          icon={Clock}
-          color="bg-yellow-50 text-yellow-600"
-        />
+      {/* الرسائل */}
+      {message && (
+        <div className="bg-blue-50 text-blue-700 rounded-xl p-4 flex justify-between">
+          <span>{message}</span>
 
-        <StatCard
-          title="مقبولة"
-          value={acceptedCount}
-          icon={CheckCircle}
-          color="bg-blue-50 text-blue-600"
-        />
-
-        <StatCard
-          title="قيد التنفيذ"
-          value={inProgressCount}
-          icon={Truck}
-          color="bg-purple-50 text-purple-600"
-        />
-
-        <StatCard
-          title="مكتملة"
-          value={completedCount}
-          icon={Package}
-          color="bg-green-50 text-green-600"
-        />
-      </div>
-
-      {/* ملخص الطلبات المرفوضة */}
-      {rejectedCount > 0 && (
-        <div className="bg-red-50 border border-red-100 rounded-xl p-4 flex items-center gap-3">
-          <XCircle className="text-red-500 shrink-0" size={22} />
-
-          <p className="text-sm text-red-700">
-            يوجد <span className="font-bold font-numbers">{rejectedCount}</span>{" "}
-            طلب مرفوض.
-          </p>
+          <button onClick={() => setMessage("")}>
+            <X size={18} />
+          </button>
         </div>
       )}
 
-      {/* محتوى الجدول */}
-      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-        {/* البحث والفلترة */}
-        <div className="p-5 border-b border-slate-100 space-y-5">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-bold text-slate-800">جميع الطلبات</h2>
+      {/* البحث والتصفية */}
+      <div className="bg-white rounded-2xl border border-gray-100 p-5 space-y-4">
+        <div className="relative">
+          <Search
+            size={19}
+            className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400"
+          />
 
-              <p className="text-sm text-slate-500 mt-1">
-                عرض ومتابعة طلبات العملاء.
-              </p>
-            </div>
-
-            {/* حقل البحث */}
-            <div className="relative w-full md:max-w-sm">
-              <Search
-                size={19}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
-              />
-
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="ابحث برقم الطلب أو اسم العميل أو الهاتف..."
-                className="w-full pr-10 pl-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition"
-              />
-            </div>
-          </div>
-
-          {/* أزرار الفلترة */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {filters.map((filter) => (
-              <button
-                key={filter.value}
-                onClick={() => setActiveFilter(filter.value)}
-                className={`shrink-0 px-4 py-2 rounded-lg text-sm font-semibold transition ${
-                  activeFilter === filter.value
-                    ? "bg-primary text-white shadow-sm"
-                    : "bg-slate-50 text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                {filter.label}
-              </button>
-            ))}
-          </div>
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="ابحث برقم الطلب..."
+            className="w-full border border-gray-200 rounded-xl py-3 pr-11 pl-4 outline-none focus:border-primary"
+          />
         </div>
 
-        {/* الجدول */}
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[850px] text-right">
-            <thead>
-              <tr className="bg-slate-50 text-slate-500 text-sm">
-                <th className="px-5 py-4 font-semibold">رقم الطلب</th>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-sm mb-2 font-medium">
+              قرار موظف النقل
+            </label>
 
-                <th className="px-5 py-4 font-semibold">العميل</th>
+            <select
+              value={decision}
+              onChange={(e) => setDecision(e.target.value)}
+              className="w-full border border-gray-200 rounded-xl p-3 outline-none"
+            >
+              <option value="">جميع القرارات</option>
+              <option value="PENDING">بانتظار القرار</option>
+              <option value="ACCEPTED">مقبول</option>
+              <option value="REJECTED">مرفوض</option>
+            </select>
+          </div>
 
-                <th className="px-5 py-4 font-semibold">تاريخ الطلب</th>
+          <div>
+            <label className="block text-sm mb-2 font-medium">
+              مرحلة التنفيذ
+            </label>
 
-                <th className="px-5 py-4 font-semibold">موعد النقل</th>
+            <select
+              value={stage}
+              onChange={(e) => setStage(e.target.value)}
+              className="w-full border border-gray-200 rounded-xl p-3 outline-none"
+            >
+              <option value="">جميع المراحل</option>
 
-                <th className="px-5 py-4 font-semibold">عدد الصناديق</th>
-
-                <th className="px-5 py-4 font-semibold">الحالة</th>
-
-                <th className="px-5 py-4 font-semibold text-center">
-                  التفاصيل
-                </th>
-              </tr>
-            </thead>
-
-            <tbody className="divide-y divide-slate-100">
-              {filteredOrders.map((order) => (
-                <tr key={order.id} className="hover:bg-slate-50/70 transition">
-                  {/* رقم الطلب */}
-                  <td className="px-5 py-4">
-                    <span className="font-english font-semibold text-primary text-sm">
-                      {order.id}
-                    </span>
-                  </td>
-
-                  {/* العميل */}
-                  <td className="px-5 py-4">
-                    <div>
-                      <p className="font-semibold text-slate-800 text-sm">
-                        {order.customer}
-                      </p>
-
-                      <p className="text-xs text-slate-400 mt-1 font-numbers">
-                        {order.phone}
-                      </p>
-                    </div>
-                  </td>
-
-                  {/* تاريخ الطلب */}
-                  <td className="px-5 py-4 text-sm text-slate-600">
-                    {order.date || "—"}
-                  </td>
-
-                  {/* موعد النقل */}
-                  <td className="px-5 py-4">
-                    <div>
-                      <p className="text-sm text-slate-700">
-                        {order.date || "—"}
-                      </p>
-
-                      <p className="text-xs text-slate-400 mt-1 font-numbers">
-                        {order.time || "—"}
-                      </p>
-                    </div>
-                  </td>
-
-                  {/* عدد الصناديق */}
-                  <td className="px-5 py-4">
-                    <div className="flex items-center gap-2 text-sm text-slate-700">
-                      <Package size={17} className="text-slate-400" />
-
-                      <span className="font-semibold font-numbers">
-                        {getBoxesCount(order.boxes)}
-                      </span>
-                    </div>
-                  </td>
-
-                  {/* الحالة */}
-                  <td className="px-5 py-4">
-                    <span
-                      className={`inline-flex items-center px-3 py-1.5 rounded-full border text-xs font-semibold ${
-                        statusStyles[order.status] ||
-                        "bg-slate-50 text-slate-600 border-slate-200"
-                      }`}
-                    >
-                      {statusLabels[order.status] || "غير محدد"}
-                    </span>
-                  </td>
-
-                  {/* التفاصيل */}
-                  <td className="px-5 py-4 text-center">
-                    <button
-                      onClick={() => setSelectedOrder(order)}
-                      className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-blue-50 text-primary hover:bg-blue-100 transition text-sm font-semibold"
-                    >
-                      <Eye size={17} />
-                      التفاصيل
-                    </button>
-                  </td>
-                </tr>
+              {stages.map((item) => (
+                <option key={item} value={item}>
+                  {stageLabels[item]}
+                </option>
               ))}
+            </select>
+          </div>
+        </div>
+      </div>
 
-              {/* لا توجد نتائج */}
-              {filteredOrders.length === 0 && (
-                <tr>
-                  <td colSpan="7" className="py-16 text-center">
-                    <div className="flex flex-col items-center gap-3 text-slate-400">
-                      <div className="w-14 h-14 rounded-full bg-slate-50 flex items-center justify-center">
-                        <Package size={27} />
-                      </div>
-
-                      <p className="font-semibold text-slate-600">
-                        لا توجد طلبات
-                      </p>
-
-                      <p className="text-sm">
-                        لم يتم العثور على طلبات تطابق البحث أو الفلتر المحدد.
-                      </p>
-                    </div>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+      {/* جدول الطلبات */}
+      <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
+        <div className="p-5 border-b border-gray-100">
+          <h2 className="font-bold text-lg">قائمة الطلبات</h2>
         </div>
 
-        {/* عدد النتائج */}
-        <div className="px-5 py-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-sm text-slate-500">
-          <p>
-            عرض{" "}
-            <span className="font-bold text-slate-800 font-numbers">
-              {filteredOrders.length}
-            </span>{" "}
-            من أصل{" "}
-            <span className="font-bold text-slate-800 font-numbers">
-              {orders.length}
-            </span>{" "}
-            طلب
-          </p>
+        {isLoading ? (
+          <div className="p-10 text-center text-gray-500">
+            جارٍ تحميل الطلبات...
+          </div>
+        ) : isError ? (
+          <div className="p-8 text-center text-red-600">
+            <p>
+              {error?.response?.data?.message ||
+                error?.message ||
+                "تعذر تحميل الطلبات."}
+            </p>
 
-          <p>يتم تحديث الحالات تلقائياً عند تغييرها من لوحة الموظف.</p>
+            <button onClick={() => refetch()} className="mt-3 text-primary">
+              إعادة المحاولة
+            </button>
+          </div>
+        ) : orders.length === 0 ? (
+          <div className="p-10 text-center text-gray-500">
+            لا توجد طلبات مطابقة.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[850px] text-right">
+              <thead className="bg-gray-50 text-gray-500 text-sm">
+                <tr>
+                  <th className="p-4">رقم الطلب</th>
+                  <th className="p-4">العميل</th>
+                  <th className="p-4">قرار النقل</th>
+                  <th className="p-4">مرحلة التنفيذ</th>
+                  <th className="p-4">الإجراءات</th>
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-gray-100">
+                {orders.map((order) => (
+                  <tr key={order.id} className="hover:bg-gray-50">
+                    <td className="p-4 font-medium font-english">
+                      {order.orderNumber || order.id}
+                    </td>
+
+                    <td className="p-4">
+                      {order.customer?.fullName || order.customerName || "—"}
+                    </td>
+
+                    <td className="p-4">
+                      {decisionLabels[order.moverDecision] ||
+                        order.moverDecision ||
+                        "—"}
+                    </td>
+
+                    <td className="p-4">
+                      {stageLabels[order.executionStage] ||
+                        order.executionStage ||
+                        "—"}
+                    </td>
+
+                    <td className="p-4">
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => setSelectedOrderId(order.id)}
+                          title="التفاصيل"
+                          className="p-2 rounded-lg text-blue-600 hover:bg-blue-50"
+                        >
+                          <Eye size={18} />
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setSelectedOrderId(order.id);
+                            setShowAssign(true);
+                          }}
+                          disabled={order.moverDecision !== "PENDING"}
+                          title="تعيين موظف نقل"
+                          className="p-2 rounded-lg text-green-600 hover:bg-green-50 disabled:opacity-30"
+                        >
+                          <Truck size={18} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="p-4 border-t border-gray-100 text-sm text-gray-500">
+          عدد الطلبات المعروضة: {orders.length}
         </div>
       </div>
 
       {/* نافذة تفاصيل الطلب */}
-      {selectedOrder && (
-        <OrderDetailsModal
-          order={selectedOrder}
-          onClose={() => setSelectedOrder(null)}
-        />
+      {selectedOrderId && !showAssign && (
+        <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6">
+            <div className="flex justify-between items-center mb-5">
+              <h2 className="font-bold text-xl">تفاصيل الطلب</h2>
+
+              <button
+                onClick={() => {
+                  setSelectedOrderId(null);
+                  setShowStageForm(false);
+                }}
+              >
+                <X />
+              </button>
+            </div>
+
+            {detailsLoading ? (
+              <p className="text-center py-8">جارٍ تحميل التفاصيل...</p>
+            ) : orderDetails ? (
+              <div className="space-y-5">
+                <pre
+                  className="bg-gray-50 p-4 rounded-xl text-xs overflow-x-auto text-left"
+                  dir="ltr"
+                >
+                  {JSON.stringify(orderDetails, null, 2)}
+                </pre>
+
+                <button
+                  onClick={() => setShowStageForm(!showStageForm)}
+                  disabled={orderDetails.moverDecision !== "ACCEPTED"}
+                  className="bg-primary text-white px-5 py-3 rounded-xl disabled:opacity-40"
+                >
+                  تصحيح مرحلة التنفيذ
+                </button>
+
+                {showStageForm && (
+                  <div className="border rounded-xl p-4 space-y-4">
+                    <label className="block text-sm font-medium">
+                      المرحلة الجديدة
+                    </label>
+
+                    <select
+                      value={newStage}
+                      onChange={(e) => setNewStage(e.target.value)}
+                      className="w-full border rounded-xl p-3"
+                    >
+                      {stages.map((item) => (
+                        <option key={item} value={item}>
+                          {stageLabels[item]}
+                        </option>
+                      ))}
+                    </select>
+
+                    <label className="block text-sm font-medium">
+                      سبب التعديل
+                    </label>
+
+                    <textarea
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      maxLength={500}
+                      placeholder="اكتبي سبب تصحيح المرحلة..."
+                      className="w-full border rounded-xl p-3 min-h-24"
+                    />
+
+                    <button
+                      onClick={handleUpdateStage}
+                      disabled={stageMutation.isPending || !reason.trim()}
+                      className="bg-primary text-white px-5 py-3 rounded-xl disabled:opacity-50"
+                    >
+                      {stageMutation.isPending
+                        ? "جارٍ الحفظ..."
+                        : "حفظ التعديل"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p>تعذر تحميل تفاصيل الطلب.</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* نافذة تعيين موظف النقل */}
+      {showAssign && (
+        <div className="fixed inset-0 z-[70] bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-md">
+            <div className="flex justify-between items-center mb-5">
+              <h2 className="font-bold text-lg">تعيين موظف نقل</h2>
+
+              <button onClick={() => setShowAssign(false)}>
+                <X />
+              </button>
+            </div>
+
+            <label className="block text-sm font-medium mb-2">
+              اختيار موظف النقل
+            </label>
+
+            <select
+              value={moverId}
+              onChange={(e) => setMoverId(e.target.value)}
+              className="w-full border border-gray-200 rounded-xl p-3 mb-5"
+            >
+              <option value="">اختر موظف النقل</option>
+
+              {activeMovers.map((mover) => (
+                <option key={mover.id} value={mover.id}>
+                  {mover.fullName}
+                </option>
+              ))}
+            </select>
+
+            {activeMovers.length === 0 && (
+              <p className="text-sm text-red-600 mb-4">
+                لا يوجد موظفو نقل نشطون.
+              </p>
+            )}
+
+            <button
+              onClick={handleAssign}
+              disabled={!moverId || assignMutation.isPending}
+              className="w-full bg-primary text-white rounded-xl py-3 disabled:opacity-50"
+            >
+              {assignMutation.isPending ? "جارٍ التعيين..." : "تأكيد التعيين"}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

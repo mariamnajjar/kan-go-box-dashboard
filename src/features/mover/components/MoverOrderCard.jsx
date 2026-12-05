@@ -1,20 +1,10 @@
-import {
-  MapPin,
-  CalendarDays,
-  Package,
-  User,
-  Check,
-  X,
-  Eye,
-  Truck,
-} from "lucide-react";
-
 export default function MoverOrderCard({
   order,
   onAccept,
   onReject,
   onView,
   onExecution,
+  isProcessing = false,
 }) {
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-5 md:p-6 shadow-sm hover:shadow-md transition">
@@ -23,7 +13,9 @@ export default function MoverOrderCard({
         <div>
           <p className="text-xs text-text-secondary mb-1">رقم الطلب</p>
 
-          <h3 className="font-bold text-primary font-english">{order.id}</h3>
+          <h3 className="font-bold text-primary font-english">
+            {order.orderNumber || order.id}
+          </h3>
         </div>
 
         <span

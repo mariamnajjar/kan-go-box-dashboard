@@ -11,9 +11,9 @@ import {
   ArrowUpLeft,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-
 import { getAdminDashboard } from "../services/dashboardService";
 
+// بطاقة الإحصائيات
 function StatCard({ title, value, icon: Icon, color, description }) {
   return (
     <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
@@ -39,17 +39,18 @@ function StatCard({ title, value, icon: Icon, color, description }) {
 export default function DashboardPage() {
   const navigate = useNavigate();
 
+  // جلب بيانات لوحة التحكم
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["admin-dashboard"],
     queryFn: getAdminDashboard,
   });
 
-  // بيانات الطلبات
+  // بيانات الطلبات والمستخدمين وشركات النقل
   const orders = data?.orders;
   const customers = data?.customers;
   const movers = data?.movers;
 
-  // الإحصائيات
+  // إحصائيات الطلبات
   const totalOrders = orders?.total ?? 0;
 
   const pendingOrders = orders?.byDecision?.PENDING ?? 0;
@@ -57,13 +58,12 @@ export default function DashboardPage() {
   const rejectedOrders = orders?.byDecision?.REJECTED ?? 0;
 
   const packingOrders = orders?.byExecutionStage?.PACKING ?? 0;
-
   const onTheWayOrders = orders?.byExecutionStage?.ON_THE_WAY ?? 0;
-
   const deliveredOrders = orders?.byExecutionStage?.DELIVERED ?? 0;
 
   const inProgressOrders = packingOrders + onTheWayOrders;
 
+  // إحصائيات المستخدمين وشركات النقل
   const totalUsers = customers?.total ?? 0;
   const totalMovers = movers?.total ?? 0;
 
@@ -106,7 +106,7 @@ export default function DashboardPage() {
 
           <button
             onClick={() => refetch()}
-            className="mt-5 rounded-xl bg-[#0017B2] px-6 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+            className="mt-5 rounded-xl bg-[#0017B2] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800"
           >
             إعادة المحاولة
           </button>
@@ -116,6 +116,7 @@ export default function DashboardPage() {
       {/* الإحصائيات */}
       {!isLoading && !isError && data && (
         <>
+          {/* إحصائيات الطلبات */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
               title="إجمالي الطلبات"
@@ -198,7 +199,7 @@ export default function DashboardPage() {
 
               <button
                 onClick={() => navigate("/admin/orders")}
-                className="flex items-center gap-2 text-sm font-semibold text-[#0017B2] hover:text-blue-700"
+                className="flex items-center gap-2 text-sm font-semibold text-[#0017B2] transition hover:text-blue-700"
               >
                 عرض الكل
                 <ArrowUpLeft size={17} />

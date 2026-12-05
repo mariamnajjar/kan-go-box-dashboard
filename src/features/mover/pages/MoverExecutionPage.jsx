@@ -1,4 +1,6 @@
 import { useParams, useNavigate } from "react-router-dom";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+
 import {
   ArrowRight,
   MapPin,
@@ -10,52 +12,91 @@ import {
   Clock,
   Truck,
   Box,
+  Loader2,
+  AlertCircle,
 } from "lucide-react";
 
-import useOrdersStore from "../../orders/stores/useOrdersStore";
+import {
+  getMoverOrders,
+  updateMoverOrderStage,
+} from "../services/moverOrderService";
 
 const steps = [
   {
     title: "قيد التغليف",
     description: "يتم تجهيز الصناديق وتغليف الأغراض.",
     icon: Box,
+    stage: "PACKING",
   },
   {
     title: "في الطريق",
     description: "تم استلام الأغراض والانطلاق إلى عنوان الوصول.",
     icon: Truck,
+    stage: "ON_THE_WAY",
   },
   {
     title: "تم التسليم",
     description: "تم تسليم جميع الأغراض إلى العميل.",
     icon: CheckCircle,
+    stage: "DELIVERED",
   },
 ];
+
+const stageIndex = {
+  NOT_STARTED: 0,
+  PACKING: 0,
+  ON_THE_WAY: 1,
+  DELIVERED: 2,
+};
 
 export default function MoverExecutionPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
-  // قراءة الطلب من Zustand
-  const order = useOrdersStore((state) =>
-    state.orders.find((item) => item.id === id),
-  );
+  // جلب طلبات موظف النقل
+  const { data, isLoading, isError, error } = useQuery({
+    queryKey: ["mover-orders"],
+    queryFn: () => getMoverOrders({ page: 1, limit: 100 }),
+  });
 
-  // دالة تحديث مرحلة التنفيذ
-  const updateOrderStep = useOrdersStore((state) => state.updateOrderStep);
+  const orders = data?.items || [];
 
-  // التحقق من وجود الطلب
-  if (!order) {
+  // البحث عن الطلب باستخدام الرقم الداخلي
+  const order = orders.find((item) => String(item.id) === String(id));
+
+  // تحديث مرحلة التنفيذ
+  const stageMutation = useMutation({
+    mutationFn: updateMoverOrderStage,
+
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["mover-orders"],
+      });
+
+      queryClient.invalidateQueries({
+        queryKey: ["mover-dashboard"],
+      });
+    },
+  });
+
+  if (isLoading) {
     return (
       <div className="bg-white rounded-2xl p-10 text-center">
-        <Package size={45} className="mx-auto text-gray-300 mb-4" />
+        <Loader2 className="animate-spin mx-auto text-primary mb-3" size={35} />
+        <p className="text-text-secondary">جارٍ تحميل بيانات الطلب...</p>
+      </div>
+    );
+  }
 
-        <h2 className="font-bold text-xl">لم يتم العثور على الطلب</h2>
-
+  if (isError) {
+    return (
+      <div className="bg-white rounded-2xl p-10 text-center">
+        <AlertCircle size={40} className="mx-auto text-red-500 mb-3" />
+        <h2 className="font-bold text-xl">تعذر تحميل الطلب</h2>
         <p className="text-sm text-text-secondary mt-2">
-          ربما تم حذف الطلب أو أن رقم الطلب غير صحيح.
+          {error?.response?.data?.message || "حدث خطأ أثناء جلب البيانات."}
         </p>
-
         <button
           onClick={() => navigate("/mover/orders")}
           className="mt-5 bg-primary text-white px-6 py-3 rounded-xl font-bold"
@@ -66,16 +107,71 @@ export default function MoverExecutionPage() {
     );
   }
 
-  const currentStep = steps[order.currentStep] || steps[0];
-  const CurrentIcon = currentStep.icon;
+  if (!order) {
+    return (
+      <div className="bg-white rounded-2xl p-10 text-center">
+        <Package size={45} className="mx-auto text-gray-300 mb-4" />
+        <h2 className="font-bold text-xl">لم يتم العثور على الطلب</h2>
+        <p className="text-sm text-text-secondary mt-2">
+          ربما لم يعد الطلب مسنداً إليك أو أن رقم الطلب غير صحيح.
+        </p>
+        <button
+          onClick={() => navigate("/mover/orders")}
+          className="mt-5 bg-primary text-white px-6 py-3 rounded-xl font-bold"
+        >
+          العودة إلى الطلبات
+        </button>
+      </div>
+    );
+  }
+
+  // قد تكون بيانات الطلب داخل كائن order في استجابة API
+  const details = order.order || order;
+
+  const executionStage =
+    order.executionStage || details.executionStage || "NOT_STARTED";
+
+  const currentStep = stageIndex[executionStage] ?? 0;
+  const CurrentIcon = steps[currentStep].icon;
 
   const handleNextStep = () => {
-    const nextStep = order.currentStep + 1;
+    let nextStage;
 
-    if (nextStep < steps.length) {
-      updateOrderStep(order.id, nextStep);
+    if (executionStage === "NOT_STARTED") {
+      nextStage = "PACKING";
+    } else if (executionStage === "PACKING") {
+      nextStage = "ON_THE_WAY";
+    } else if (executionStage === "ON_THE_WAY") {
+      nextStage = "DELIVERED";
+    } else {
+      return;
     }
+
+    stageMutation.mutate({
+      id: order.id,
+      stage: nextStage,
+      reason: "تم تحديث مرحلة تنفيذ الطلب بواسطة موظف النقل.",
+    });
   };
+
+  const customer =
+    details.customer?.fullName || details.customer?.name || "غير متوفر";
+
+  const phone = details.customer?.phone || details.phone || "غير متوفر";
+
+  const pickupAddress = details.pickupAddress || details.from || "غير متوفر";
+
+  const dropoffAddress = details.dropoffAddress || details.to || "غير متوفر";
+
+  const scheduledAt = details.scheduledAt || details.pickupScheduledAt;
+
+  const boxes = details.boxes || [];
+
+  const services = details.extraServices || details.services || [];
+
+  const orderNumber = details.orderNumber || order.orderNumber || order.id;
+
+  const isDelivered = executionStage === "DELIVERED";
 
   return (
     <div className="space-y-7">
@@ -90,7 +186,6 @@ export default function MoverExecutionPage() {
 
         <div>
           <h1 className="text-2xl font-bold text-text-primary">تنفيذ الطلب</h1>
-
           <p className="text-sm text-text-secondary mt-1">
             متابعة مراحل تنفيذ طلب النقل وتحديث حالته.
           </p>
@@ -102,36 +197,32 @@ export default function MoverExecutionPage() {
         <div className="flex flex-wrap justify-between items-center gap-3 border-b border-gray-100 pb-5 mb-5">
           <div>
             <p className="text-xs text-text-secondary mb-1">رقم الطلب</p>
-
             <h2 className="text-xl font-bold text-primary font-english">
-              {order.id}
+              {orderNumber}
             </h2>
           </div>
 
           <span className="bg-blue-50 text-blue-700 rounded-full px-4 py-2 text-sm font-bold">
-            {order.status === "completed"
+            {isDelivered
               ? "مكتمل"
-              : order.status === "in_progress"
-                ? "قيد التنفيذ"
-                : "مقبول"}
+              : executionStage === "NOT_STARTED"
+                ? "مقبول"
+                : "قيد التنفيذ"}
           </span>
         </div>
 
         <div className="grid sm:grid-cols-2 gap-5">
-          <InfoItem icon={User} label="اسم العميل" value={order.customer} />
-
-          <InfoItem icon={Phone} label="رقم الهاتف" value={order.phone} />
-
+          <InfoItem icon={User} label="اسم العميل" value={customer} />
+          <InfoItem icon={Phone} label="رقم الهاتف" value={phone} />
           <InfoItem
             icon={CalendarDays}
             label="تاريخ النقل"
-            value={order.date}
+            value={scheduledAt ? String(scheduledAt).slice(0, 10) : "غير محدد"}
           />
-
           <InfoItem
             icon={Clock}
             label="وقت النقل"
-            value={order.time || "غير محدد"}
+            value={details.time || "غير محدد"}
           />
         </div>
       </div>
@@ -146,8 +237,7 @@ export default function MoverExecutionPage() {
               <MapPin size={20} />
               <span className="text-sm font-bold">عنوان الانطلاق</span>
             </div>
-
-            <p className="font-semibold">{order.from}</p>
+            <p className="font-semibold">{pickupAddress}</p>
           </div>
 
           <div className="bg-blue-50 rounded-xl p-5">
@@ -155,13 +245,12 @@ export default function MoverExecutionPage() {
               <MapPin size={20} />
               <span className="text-sm font-bold">عنوان الوصول</span>
             </div>
-
-            <p className="font-semibold">{order.to}</p>
+            <p className="font-semibold">{dropoffAddress}</p>
           </div>
         </div>
       </div>
 
-      {/* تفاصيل الصناديق */}
+      {/* الصناديق والخدمات */}
       <div className="bg-white rounded-2xl border border-gray-100 p-5 md:p-6">
         <h2 className="font-bold text-lg mb-5 flex items-center gap-2">
           <Package className="text-primary" size={21} />
@@ -169,31 +258,41 @@ export default function MoverExecutionPage() {
         </h2>
 
         <div className="space-y-3">
-          {order.boxes.map((box, index) => (
-            <div
-              key={index}
-              className="flex justify-between items-center bg-gray-50 rounded-xl p-4"
-            >
-              <span className="text-sm font-semibold">{box.name}</span>
+          {boxes.length > 0 ? (
+            boxes.map((box, index) => (
+              <div
+                key={box.id || index}
+                className="flex justify-between items-center bg-gray-50 rounded-xl p-4"
+              >
+                <span className="text-sm font-semibold">
+                  {box.name || box.boxType?.name || "صندوق"}
+                </span>
 
-              <span className="bg-blue-50 text-primary rounded-lg px-3 py-1 font-bold">
-                {box.quantity}
-              </span>
-            </div>
-          ))}
+                <span className="bg-blue-50 text-primary rounded-lg px-3 py-1 font-bold">
+                  {box.quantity || 1}
+                </span>
+              </div>
+            ))
+          ) : (
+            <p className="text-sm text-gray-400">
+              لا توجد تفاصيل صناديق متاحة.
+            </p>
+          )}
         </div>
 
         <div className="border-t border-gray-100 mt-5 pt-5">
           <p className="text-sm text-text-secondary mb-3">الخدمات الإضافية</p>
 
-          {order.extraServices?.length > 0 ? (
+          {services.length > 0 ? (
             <div className="flex flex-wrap gap-2">
-              {order.extraServices.map((service, index) => (
+              {services.map((service, index) => (
                 <span
-                  key={index}
+                  key={service.id || index}
                   className="bg-yellow-50 text-yellow-800 px-3 py-2 rounded-lg text-sm font-semibold"
                 >
-                  {service}
+                  {typeof service === "string"
+                    ? service
+                    : service.name || "خدمة إضافية"}
                 </span>
               ))}
             </div>
@@ -207,7 +306,6 @@ export default function MoverExecutionPage() {
       <div className="bg-white rounded-2xl border border-gray-100 p-5 md:p-7">
         <div className="mb-7">
           <h2 className="font-bold text-lg">مراحل تنفيذ الطلب</h2>
-
           <p className="text-sm text-text-secondary mt-1">
             حدّث حالة الطلب عند الانتقال إلى المرحلة التالية.
           </p>
@@ -217,8 +315,8 @@ export default function MoverExecutionPage() {
         <div className="grid grid-cols-3 gap-2 mb-8">
           {steps.map((step, index) => {
             const StepIcon = step.icon;
-            const completed = index < order.currentStep;
-            const active = index === order.currentStep;
+            const completed = index < currentStep;
+            const active = index === currentStep;
 
             return (
               <div key={step.title} className="text-center">
@@ -259,21 +357,47 @@ export default function MoverExecutionPage() {
 
             <div>
               <p className="text-xs text-text-secondary">المرحلة الحالية</p>
-
-              <h3 className="font-bold text-primary">{currentStep.title}</h3>
+              <h3 className="font-bold text-primary">
+                {steps[currentStep].title}
+              </h3>
             </div>
           </div>
 
           <p className="text-sm text-text-secondary leading-6">
-            {currentStep.description}
+            {steps[currentStep].description}
           </p>
 
-          {order.currentStep < steps.length - 1 ? (
+          {stageMutation.isError && (
+            <div className="mt-4 bg-red-50 text-red-700 rounded-xl p-3 text-sm">
+              {stageMutation.error?.response?.data?.message ||
+                "حدث خطأ أثناء تحديث مرحلة الطلب."}
+            </div>
+          )}
+
+          {stageMutation.isSuccess && (
+            <div className="mt-4 bg-green-50 text-green-700 rounded-xl p-3 text-sm">
+              تم تحديث مرحلة الطلب بنجاح.
+            </div>
+          )}
+
+          {!isDelivered ? (
             <button
               onClick={handleNextStep}
-              className="mt-5 w-full sm:w-auto bg-primary hover:bg-blue-800 text-white px-7 py-3 rounded-xl font-bold transition"
+              disabled={stageMutation.isPending}
+              className="mt-5 w-full sm:w-auto bg-primary hover:bg-blue-800 disabled:opacity-50 text-white px-7 py-3 rounded-xl font-bold transition flex items-center justify-center gap-2"
             >
-              {order.currentStep === 0 ? "بدء الرحلة" : "تأكيد إتمام التسليم"}
+              {stageMutation.isPending ? (
+                <>
+                  <Loader2 size={18} className="animate-spin" />
+                  جارٍ التحديث...
+                </>
+              ) : executionStage === "NOT_STARTED" ? (
+                "بدء تجهيز الصناديق"
+              ) : executionStage === "PACKING" ? (
+                "بدء الرحلة"
+              ) : (
+                "تأكيد إتمام التسليم"
+              )}
             </button>
           ) : (
             <div className="mt-5 bg-green-100 text-green-700 rounded-xl p-4 flex items-center gap-2 font-bold">
@@ -296,8 +420,7 @@ function InfoItem({ icon: Icon, label, value }) {
 
       <div>
         <p className="text-xs text-text-secondary mb-1">{label}</p>
-
-        <p className="text-sm font-bold">{value}</p>
+        <p className="text-sm font-bold">{value || "غير متوفر"}</p>
       </div>
     </div>
   );

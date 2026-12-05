@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-
 import {
   Search,
   Users,
@@ -11,12 +10,10 @@ import {
   Mail,
   Phone,
   CalendarDays,
-  ShoppingBag,
   LoaderCircle,
   AlertCircle,
 } from "lucide-react";
 
-import useOrdersStore from "../../orders/stores/useOrdersStore";
 import { getAdminCustomers } from "../services/userService";
 
 // بطاقة الإحصائيات
@@ -59,18 +56,22 @@ function DetailItem({ icon: Icon, label, value }) {
 function formatDate(date) {
   if (!date) return "غير متوفر";
 
+  const parsedDate = new Date(date);
+
+  if (Number.isNaN(parsedDate.getTime())) {
+    return "غير متوفر";
+  }
+
   return new Intl.DateTimeFormat("ar", {
     year: "numeric",
     month: "long",
     day: "numeric",
-  }).format(new Date(date));
+  }).format(parsedDate);
 }
 
 // نافذة تفاصيل المستخدم
-function UserDetailsModal({ user, orders, onClose }) {
+function UserDetailsModal({ user, onClose }) {
   if (!user) return null;
-
-  const userOrders = orders.filter((order) => order.phone === user.phone);
 
   return (
     <div
@@ -87,10 +88,7 @@ function UserDetailsModal({ user, orders, onClose }) {
             <h2 className="text-xl font-bold text-[#172033]">
               تفاصيل المستخدم
             </h2>
-
-            <p className="mt-1 text-sm text-gray-500">
-              معلومات الحساب والطلبات
-            </p>
+            <p className="mt-1 text-sm text-gray-500">معلومات الحساب</p>
           </div>
 
           <button
@@ -108,7 +106,9 @@ function UserDetailsModal({ user, orders, onClose }) {
           </div>
 
           <div>
-            <h3 className="font-bold text-gray-800">{user.fullName}</h3>
+            <h3 className="font-bold text-gray-800">
+              {user.fullName || "بدون اسم"}
+            </h3>
 
             <span
               className={`mt-2 inline-block rounded-full px-3 py-1 text-xs font-medium ${
@@ -143,12 +143,6 @@ function UserDetailsModal({ user, orders, onClose }) {
             label="تاريخ التسجيل"
             value={formatDate(user.createdAt)}
           />
-
-          <DetailItem
-            icon={ShoppingBag}
-            label="عدد الطلبات"
-            value={userOrders.length}
-          />
         </div>
 
         <button
@@ -164,8 +158,6 @@ function UserDetailsModal({ user, orders, onClose }) {
 
 // الصفحة الرئيسية لإدارة المستخدمين
 export default function UsersPage() {
-  const orders = useOrdersStore((state) => state.orders);
-
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [selectedUser, setSelectedUser] = useState(null);
@@ -177,6 +169,7 @@ export default function UsersPage() {
     isError,
     error,
     refetch,
+    isFetching,
   } = useQuery({
     queryKey: ["admin-customers"],
     queryFn: getAdminCustomers,
@@ -184,9 +177,7 @@ export default function UsersPage() {
 
   // الإحصائيات
   const totalUsers = users.length;
-
   const activeUsers = users.filter((user) => user.isActive).length;
-
   const inactiveUsers = users.filter((user) => !user.isActive).length;
 
   // البحث والتصفية
@@ -207,11 +198,6 @@ export default function UsersPage() {
       return matchesSearch && matchesFilter;
     });
   }, [users, search, filter]);
-
-  // حساب عدد الطلبات
-  const getUserOrdersCount = (phone) => {
-    return orders.filter((order) => order.phone === phone).length;
-  };
 
   return (
     <div className="space-y-6" dir="rtl">
@@ -314,22 +300,31 @@ export default function UsersPage() {
       {/* جدول المستخدمين */}
       {!isLoading && !isError && (
         <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
-          <div className="border-b border-gray-100 p-5">
-            <h2 className="font-bold text-[#172033]">قائمة المستخدمين</h2>
+          <div className="flex items-center justify-between border-b border-gray-100 p-5">
+            <div>
+              <h2 className="font-bold text-[#172033]">قائمة المستخدمين</h2>
 
-            <p className="mt-1 text-sm text-gray-500">
-              عدد النتائج: {filteredUsers.length}
-            </p>
+              <p className="mt-1 text-sm text-gray-500">
+                عدد النتائج: {filteredUsers.length}
+              </p>
+            </div>
+
+            <button
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-600 transition hover:bg-gray-50 disabled:opacity-50"
+            >
+              {isFetching ? "جارٍ التحديث..." : "تحديث"}
+            </button>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[850px] text-right">
+            <table className="w-full min-w-[750px] text-right">
               <thead className="bg-gray-50 text-sm text-gray-500">
                 <tr>
                   <th className="px-5 py-4">المستخدم</th>
                   <th className="px-5 py-4">رقم الهاتف</th>
                   <th className="px-5 py-4">تاريخ التسجيل</th>
-                  <th className="px-5 py-4">الطلبات</th>
                   <th className="px-5 py-4">الحالة</th>
                   <th className="px-5 py-4">الإجراءات</th>
                 </tr>
@@ -347,15 +342,11 @@ export default function UsersPage() {
                     </td>
 
                     <td className="px-5 py-4 text-sm text-gray-600">
-                      {user.phone}
+                      {user.phone || "غير متوفر"}
                     </td>
 
                     <td className="px-5 py-4 text-sm text-gray-600">
                       {formatDate(user.createdAt)}
-                    </td>
-
-                    <td className="px-5 py-4 text-sm font-semibold text-gray-700">
-                      {getUserOrdersCount(user.phone)}
                     </td>
 
                     <td className="px-5 py-4">
@@ -385,7 +376,7 @@ export default function UsersPage() {
                 {filteredUsers.length === 0 && (
                   <tr>
                     <td
-                      colSpan="6"
+                      colSpan="5"
                       className="px-5 py-12 text-center text-gray-500"
                     >
                       لا يوجد مستخدمون مطابقون لعملية البحث.
@@ -402,7 +393,6 @@ export default function UsersPage() {
       {selectedUser && (
         <UserDetailsModal
           user={selectedUser}
-          orders={orders}
           onClose={() => setSelectedUser(null)}
         />
       )}
